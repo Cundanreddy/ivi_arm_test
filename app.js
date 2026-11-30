@@ -1,6 +1,8 @@
 const connectButton = document.querySelector('#connectButton');
 const connectionStatus = document.querySelector('#connectionStatus');
 const connectionText = document.querySelector('#connectionText');
+const piAccessKeyWrap = document.querySelector('#piAccessKeyWrap');
+const piAccessKey = document.querySelector('#piAccessKey');
 const servoSlider = document.querySelector('#servoSlider');
 const servoValue = document.querySelector('#servoValue');
 const servoApply = document.querySelector('#servoApply');
@@ -31,6 +33,9 @@ let port = null;
 let reader = null;
 let writer = null;
 let receiveBuffer = '';
+let piBackend = false;
+let piConnected = false;
+let piAuthRequired = false;
 
 const ARM_MODEL = {
   links: {
@@ -231,13 +236,58 @@ function addLog(text, kind = 'received') {
 
 function setConnected(connected) {
   connectionStatus.className = `status-dot ${connected ? 'connected' : 'disconnected'}`;
-  connectionText.textContent = connected ? 'Connected' : 'Disconnected';
-  connectButton.textContent = connected ? 'Disconnect' : 'Connect Pico';
+  connectionText.textContent = piBackend
+    ? connected ? 'Pi GPIO connected' : 'Pi GPIO disconnected'
+    : connected ? 'Pico connected' : 'Disconnected';
+  connectButton.textContent = piBackend
+    ? connected ? 'Disconnect GPIO' : 'Connect Pi GPIO'
+    : connected ? 'Disconnect' : 'Connect Pico';
+  connectButton.disabled =
+    piBackend && piAuthRequired && !connected && piAccessKey.value.length === 0;
   servoApply.disabled = !connected;
   stopButton.disabled = !connected;
   document.querySelectorAll('.jog').forEach(button => {
     button.disabled = !connected;
   });
+}
+
+async function piRequest(path, payload) {
+  const options = payload === undefined
+    ? { headers: {} }
+    : {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload),
+      };
+  if (piAuthRequired) {
+    options.headers['X-Arm-Token'] = piAccessKey.value;
+  }
+  const response = await fetch(path, options);
+  const result = await response.json();
+  if (!response.ok) {
+    throw new Error(result.error || `Pi controller request failed (${response.status})`);
+  }
+  return result;
+}
+
+async function detectPiBackend() {
+  try {
+    const response = await fetch('/api/status');
+    if (response.status === 404) return;
+    if (!response.ok) {
+      throw new Error(`Pi controller status failed (${response.status})`);
+    }
+    const status = await response.json();
+    if (status.mode !== 'pi_gpio') return;
+    piBackend = true;
+    piAuthRequired = Boolean(status.auth_required);
+    piAccessKeyWrap.hidden = !piAuthRequired;
+    piConnected = Boolean(status.connected);
+    setConnected(piConnected);
+    addLog('Raspberry Pi GPIO controller detected.', 'received');
+  } catch (error) {
+    addLog(`Could not check for the Pi GPIO controller: ${error.message}`, 'error');
+  }
 }
 
 async function readSerial() {
@@ -268,6 +318,21 @@ async function readSerial() {
 }
 
 async function sendCommand(command) {
+  if (piBackend) {
+    if (!piConnected) {
+      addLog('Connect Pi GPIO before sending commands.', 'error');
+      return;
+    }
+    try {
+      addLog(`→ ${command}`, 'sent');
+      const result = await piRequest('/api/command', { command });
+      addLog(result.response, result.response.startsWith('ERR') ? 'error' : 'received');
+    } catch (error) {
+      addLog(error.message, 'error');
+    }
+    return;
+  }
+
   if (!port || !port.writable) {
     addLog('Connect to the Pico first.', 'error');
     return;
@@ -280,6 +345,25 @@ async function sendCommand(command) {
 }
 
 async function connect() {
+  if (piBackend) {
+    try {
+      if (piConnected) {
+        await piRequest('/api/disconnect', {});
+        piConnected = false;
+        setConnected(false);
+        addLog('Pi GPIO released.', 'received');
+      } else {
+        await piRequest('/api/connect', {});
+        piConnected = true;
+        setConnected(true);
+        addLog('Pi GPIO connected. Motors remain unpowered until commanded.', 'received');
+      }
+    } catch (error) {
+      addLog(`Pi GPIO error: ${error.message}`, 'error');
+    }
+    return;
+  }
+
   if (!('serial' in navigator)) {
     addLog('Web Serial is unavailable. Use Chrome or Edge over HTTPS or localhost.', 'error');
     return;
@@ -309,6 +393,14 @@ async function connect() {
 }
 
 async function disconnect() {
+  if (piBackend) {
+    await piRequest('/api/disconnect', {});
+    piConnected = false;
+    setConnected(false);
+    addLog('Pi GPIO released.', 'received');
+    return;
+  }
+
   if (writer) {
     writer.releaseLock();
     writer = null;
@@ -326,6 +418,7 @@ async function disconnect() {
 }
 
 connectButton.addEventListener('click', connect);
+piAccessKey.addEventListener('input', () => setConnected(piConnected));
 
 servoSlider.addEventListener('input', () => {
   servoValue.textContent = `${servoSlider.value}°`;
@@ -388,3 +481,4 @@ previewTarget.addEventListener('click', updateTargetPreview);
 
 loadArmLengths();
 setConnected(false);
+detectPiBackend();
