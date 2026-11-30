@@ -1,0 +1,193 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>IVI Arm Controller</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <main class="app-shell">
+    <header class="topbar">
+      <div>
+        <p class="eyebrow">IVI Robotic Arm</p>
+        <h1>Arm Controller</h1>
+      </div>
+      <div class="connection">
+        <span id="connectionStatus" class="status-dot disconnected"></span>
+        <span id="connectionText">Disconnected</span>
+        <button id="connectButton" class="primary">Connect Pico</button>
+      </div>
+    </header>
+
+    <section class="grid">
+      <article class="panel geometry-panel">
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">Arm model</p>
+            <h2>Link lengths</h2>
+          </div>
+          <span id="geometryStatus" class="geometry-status">Not measured</span>
+        </div>
+        <p class="panel-note">Enter pivot-to-pivot lengths after measuring. Values are saved in this browser.</p>
+        <div class="geometry-inputs">
+          <label>
+            <span>Link 1: base pivot to elbow pivot</span>
+            <div class="input-with-unit">
+              <input id="link1Length" type="number" min="0.1" step="any" placeholder="Not measured" inputmode="decimal">
+              <span>mm</span>
+            </div>
+          </label>
+          <label>
+            <span>Link 2: elbow pivot to tool point</span>
+            <div class="input-with-unit">
+              <input id="link2Length" type="number" min="0.1" step="any" placeholder="Not measured" inputmode="decimal">
+              <span>mm</span>
+            </div>
+          </label>
+        </div>
+        <div class="model-details">
+          <span>Joint 1 range <strong>0°–180°</strong></span>
+          <span>Elbow theoretical range <strong>0°–360°</strong></span>
+        </div>
+        <p id="geometryNote" class="geometry-note" aria-live="polite">Workspace mapping is not ready: measure both links and set the elbow safety limit before using Cartesian targets.</p>
+      </article>
+
+      <article class="panel cartesian-panel">
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">Inverse kinematics</p>
+            <h2>Cartesian target preview</h2>
+          </div>
+          <span id="targetStatus" class="geometry-status">Model incomplete</span>
+        </div>
+        <p class="panel-note">Origin is the bottom motor shaft; +X points right and +Y points up. Joint angles are measured counter-clockwise from +X.</p>
+        <div class="target-inputs">
+          <label>
+            <span>Target X</span>
+            <div class="input-with-unit">
+              <input id="targetX" type="number" step="any" placeholder="X coordinate" inputmode="decimal">
+              <span>mm</span>
+            </div>
+          </label>
+          <label>
+            <span>Target Y</span>
+            <div class="input-with-unit">
+              <input id="targetY" type="number" step="any" placeholder="Y coordinate" inputmode="decimal">
+              <span>mm</span>
+            </div>
+          </label>
+          <label>
+            <span>Elbow solution</span>
+            <select id="elbowBranch">
+              <option value="1">Positive elbow angle</option>
+              <option value="-1">Negative elbow angle</option>
+            </select>
+          </label>
+        </div>
+        <button id="previewTarget" class="wide">Calculate target preview</button>
+        <div id="targetResult" class="target-result" aria-live="polite">Enter both link lengths and an X/Y target to calculate joint angles.</div>
+
+        <details class="calibration-details">
+          <summary>Optional stepper preview calibration</summary>
+          <p class="panel-note">These are estimates only. Measure each motor’s half-steps per output-shaft revolution and enter the current joint angles. The firmware does not track position or accept Cartesian targets.</p>
+          <div class="calibration-inputs">
+            <label>
+              <span>Stepper 1 half-steps / revolution</span>
+              <input id="stepsPerRev1" type="number" min="1" step="1" placeholder="Not calibrated" inputmode="numeric">
+            </label>
+            <label>
+              <span>Stepper 2 half-steps / revolution</span>
+              <input id="stepsPerRev2" type="number" min="1" step="1" placeholder="Not calibrated" inputmode="numeric">
+            </label>
+            <label>
+              <span>Current Stepper 1 joint angle</span>
+              <input id="currentAngle1" type="number" step="any" placeholder="Not calibrated" inputmode="decimal">
+            </label>
+            <label>
+              <span>Current Stepper 2 relative angle</span>
+              <input id="currentAngle2" type="number" step="any" placeholder="Not calibrated" inputmode="decimal">
+            </label>
+            <label>
+              <span>Stepper 1 direction</span>
+              <select id="direction1">
+                <option value="1">Normal</option>
+                <option value="-1">Reversed</option>
+              </select>
+            </label>
+            <label>
+              <span>Stepper 2 direction</span>
+              <select id="direction2">
+                <option value="1">Normal</option>
+                <option value="-1">Reversed</option>
+              </select>
+            </label>
+          </div>
+        </details>
+      </article>
+
+      <article class="panel servo-panel">
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">Joint control</p>
+            <h2>Servo</h2>
+          </div>
+          <output id="servoValue" class="value-output">90°</output>
+        </div>
+        <input id="servoSlider" type="range" min="45" max="135" value="90" step="1">
+        <div class="range-labels"><span>45°</span><span>135°</span></div>
+        <button id="servoApply" class="wide">Move servo</button>
+      </article>
+
+      <article class="panel jog-panel">
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">Jog motors</p>
+            <h2>Stepper movement</h2>
+          </div>
+          <button id="stopButton" class="danger">STOP</button>
+        </div>
+
+        <div class="jog-grid">
+          <div class="motor-card">
+            <h3>Stepper 1</h3>
+            <div class="jog-buttons">
+              <button class="jog" data-motor="STEPPER1" data-direction="CCW">↺<span>CCW</span></button>
+              <button class="jog" data-motor="STEPPER1" data-direction="CW">↻<span>CW</span></button>
+            </div>
+          </div>
+          <div class="motor-card">
+            <h3>Stepper 2</h3>
+            <div class="jog-buttons">
+              <button class="jog" data-motor="STEPPER2" data-direction="CCW">↺<span>CCW</span></button>
+              <button class="jog" data-motor="STEPPER2" data-direction="CW">↻<span>CW</span></button>
+            </div>
+          </div>
+        </div>
+
+        <label class="steps-control">
+          <span>Steps per jog</span>
+          <input id="jogSteps" type="number" min="1" max="10000" value="200">
+        </label>
+      </article>
+
+      <article class="panel terminal-panel">
+        <div class="panel-heading">
+          <div>
+            <p class="eyebrow">Diagnostics</p>
+            <h2>Serial console</h2>
+          </div>
+          <button id="clearLog" class="secondary">Clear</button>
+        </div>
+        <div id="serialLog" class="serial-log" aria-live="polite"></div>
+        <form id="commandForm" class="command-form">
+          <input id="commandInput" autocomplete="off" placeholder="STATUS or SERVO 90" aria-label="Serial command">
+          <button class="primary">Send</button>
+        </form>
+      </article>
+    </section>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>

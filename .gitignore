@@ -1,0 +1,18 @@
+# CMake and firmware build outputs
+/build/
+/cmake-build-*/
+/CMakeFiles/
+/CMakeCache.txt
+/cmake_install.cmake
+/compile_commands.json
+*.o
+*.a
+
+# Virtual environments and Python cache
+/.venv/
+__pycache__/
+*.py[cod]
+
+# Local editor and OS files
+.DS_Store
+*~
