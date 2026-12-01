@@ -85,7 +85,9 @@ access and any required repository credentials.
 The service starts the web server automatically after boot, restarts it if it
 fails, and uses the same access key after every reboot. The key is stored in
 `/etc/ivi-arm.env`, is not printed into the system journal, and is readable by
-root only. Display it when you need to connect a client:
+root only. The service puts `lgpio`'s temporary notification pipe in its
+private `/tmp` directory, so GPIO setup does not need to create that file in the
+project checkout. Display the key when you need to connect a client:
 
 ```bash
 sudo cat /etc/ivi-arm.env
