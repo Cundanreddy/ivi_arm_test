@@ -19,10 +19,11 @@ after a command has completed or `ERR` if it rejected the command:
 | --- | --- |
 | `HELP` | `OK HELP ...` with the supported commands and limits |
 | `STATUS` | `OK STATUS READY` |
+| `POSITION` | Signed relative step counts since controller startup |
 | `SERVO <angle>` | Set the servo to an angle from 45 through 135 |
 | `STEPPER1 <steps> <CW\|CCW>` | Rotate stepper 1 by 1 through 10000 half-steps |
 | `STEPPER2 <steps> <CW\|CCW>` | Rotate stepper 2 by 1 through 10000 half-steps |
-| `STOP` | Release both stepper coils |
+| `STOP` | Interrupt an active stepper move and release both stepper coils |
 
 Example request and response:
 
@@ -41,10 +42,16 @@ terminal text. Commands with missing or extra arguments return
 
 Servo output is held low and PWM is disabled at startup; the servo only receives
 position pulses after a valid `SERVO <angle>` command. Stepper movement is
-open-loop, so step counts are relative and do not report an absolute arm
-position. A stepper command runs synchronously, so the host should wait for its
-response before sending the next command. `STOP` releases the stepper coils but
-cannot interrupt a stepper command already in progress.
+open-loop. `POSITION` reports signed counts of steps commanded since firmware
+startup; it is not an absolute position and cannot account for missed steps or
+manual movement.
+
+A stepper command runs synchronously. The firmware checks incoming USB commands
+between steps, so `STOP` interrupts the current move and releases both motors.
+The host receives `OK STOP STEPPERS_RELEASED` and then the interrupted move's
+response, for example `OK STEPPER1 steps_done=25 direction=CW stopped=1`.
+Other commands received during a move are rejected with `ERR BUSY`. This is a
+software stop, not a safety-rated emergency stop.
 
 For manual use, connect with a USB serial terminal such as picocom, wait for
 the `READY` line, and enter commands. For software, open the Pico's serial port,
@@ -55,7 +62,8 @@ not use the baud rate for its data transfer.
 ## Web control interface
 
 The project includes a browser interface (`index.html`) that provides a servo
-slider, CW/CCW stepper jog buttons, a stop control, and a serial command console.
+slider, CW/CCW stepper jog buttons, a stop control, an estimated pose diagram,
+and a serial command console.
 Serve the project over localhost, for example:
 
 ```text
@@ -69,8 +77,13 @@ interface cannot report absolute X/Y coordinates; use the serial console to send
 manual protocol commands when needed.
 
 The **Link lengths** panel accepts the two pivot-to-pivot lengths in millimetres
-and saves them in the browser. The current model assumes a planar two-link arm,
-with a 0°–180° first joint and a theoretical 0°–360° elbow.
+and saves them in the browser. The **Cartesian target preview** shows the
+requested target on the arm diagram and checks the chosen solution against
+editable preview joint limits. Enter current joint angles in **Optional stepper
+preview calibration** to draw the estimated current pose. Position telemetry
+shows relative step counts since startup; neither those counts nor manually
+entered angles are homed or guaranteed to match the physical arm. Preview
+limits are not enforced by firmware or GPIO.
 
 The **Cartesian target preview** calculates inverse-kinematics joint angles for
 the selected elbow branch using the convention that the origin is the bottom
@@ -78,8 +91,8 @@ motor shaft, +X points right, and +Y points up. Optional stepper calibration
 fields estimate half-step counts from the entered current joint angles and
 half-steps per output-shaft revolution. These are previews only: no `MOVE X Y`
 command exists in the firmware, and the browser does not send the estimated
-stepper commands. Validate arm dimensions, homing/reference angles, direction,
-step calibration, and mechanical limits before enabling hardware motion.
+stepper commands. Since no home or limit switches are installed, homing,
+hardware Cartesian motion, and safety-verified limits remain disabled.
 
 ## Raspberry Pi 4 GPIO controller
 
@@ -148,18 +161,37 @@ sudo systemctl daemon-reload
 sudo systemctl enable --now ivi-arm.service
 ```
 
+The service runs `git pull --ff-only` from the checkout's current branch before
+each start, including boot and restarts. This updates the server and matching
+browser files without creating a merge commit. The project directory must be a
+Git clone with a valid remote; the `pi` user needs network access and any
+credentials required by that remote. If the update cannot run or fast-forward,
+the failure is logged and the currently installed version is started instead.
+Review update messages with `sudo journalctl -u ivi-arm`. The service unit gives
+the project directory write access for Git while keeping the rest of the system
+read-only.
+
 The access key remains the same across Pi restarts and is not printed in the
 service log. Read it when needed with
 `sudo cat /etc/ivi-arm.env`. The service starts at boot and restarts if the
 server exits unexpectedly. Check it with `sudo systemctl status ivi-arm` and
 view logs with `sudo journalctl -u ivi-arm`. After changing project files,
-restart it with `sudo systemctl restart ivi-arm`.
+restart it with `sudo systemctl restart ivi-arm`; the service attempts a
+fast-forward update before launching. When upgrading an already-installed
+service to this update behavior, install the new unit file and reload systemd:
 
-The Pi backend implements the same `SERVO`, `STEPPER1`, `STEPPER2`, `STOP`,
-`STATUS`, and `HELP` commands. Stepper movement is relative and open-loop;
-`STOP` waits for the current step command to finish, matching the firmware
-behavior. Cartesian target preview remains a calculation only and does not
-command the motors.
+```bash
+sudo install -m 0644 /home/pi/ivi_arm_test/ivi-arm.service /etc/systemd/system/ivi-arm.service
+sudo systemctl daemon-reload
+sudo systemctl restart ivi-arm.service
+```
+
+The Pi backend implements `SERVO`, `STEPPER1`, `STEPPER2`, `STOP`, `STATUS`,
+`POSITION`, and `HELP`. Stepper movement is relative and open-loop;
+`POSITION` reports software step counts since the server started, not an
+absolute position. `STOP` interrupts an active step command and releases the
+stepper coils. It is not a safety-rated emergency stop. Cartesian target
+preview remains a calculation only and does not command the motors.
 
 For a complete first-time Pi installation, wiring table, boot setup, and
 troubleshooting commands, see [README.md](./README.md).

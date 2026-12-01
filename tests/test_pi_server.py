@@ -1,5 +1,6 @@
 import json
 import threading
+import time
 import unittest
 import urllib.error
 import urllib.request
@@ -79,6 +80,78 @@ class GPIOControllerTests(unittest.TestCase):
         self.assertEqual(result, "OK SERVO angle=90")
         self.assertEqual(self.fake_lgpio.pwm[-1], (12, 50, 7.5))
 
+    def test_position_command_reports_signed_relative_steps(self) -> None:
+        self.connect_fake_gpio()
+        with patch.object(pi_server.time, "sleep"):
+            self.controller.execute_command("STEPPER1 2 CW")
+            self.controller.execute_command("STEPPER2 3 CCW")
+
+        self.assertEqual(
+            self.controller.execute_command("POSITION"),
+            "OK POSITION stepper1_steps=2 stepper2_steps=-3 reference=relative",
+        )
+
+    def test_stop_interrupts_an_active_stepper_command(self) -> None:
+        self.connect_fake_gpio()
+        first_step_started = threading.Event()
+        continue_motion = threading.Event()
+        move_result: list[str] = []
+        stop_result: list[str] = []
+        sleep_calls = 0
+
+        def controlled_sleep(seconds: float) -> None:
+            nonlocal sleep_calls
+            if seconds != pi_server.STEPPER_DELAY_SECONDS:
+                raise AssertionError(f"Unexpected step delay: {seconds}")
+            sleep_calls += 1
+            if sleep_calls == 1:
+                first_step_started.set()
+                continue_motion.wait(timeout=2)
+
+        with patch.object(pi_server.time, "sleep", side_effect=controlled_sleep):
+            move_thread = threading.Thread(
+                target=lambda: move_result.append(
+                    self.controller.execute_command("STEPPER1 100 CW")
+                )
+            )
+            move_thread.start()
+            self.assertTrue(first_step_started.wait(timeout=2))
+
+            stop_thread = threading.Thread(
+                target=lambda: stop_result.append(
+                    self.controller.execute_command("STOP")
+                )
+            )
+            stop_thread.start()
+            deadline = time.monotonic() + 2
+            while time.monotonic() < deadline:
+                with self.controller._stop_lock:
+                    if self.controller._stop_generation:
+                        break
+                threading.Event().wait(0.001)
+            else:
+                self.fail("STOP did not signal the active stepper loop")
+
+            continue_motion.set()
+            move_thread.join(timeout=2)
+            stop_thread.join(timeout=2)
+
+        self.assertFalse(move_thread.is_alive())
+        self.assertFalse(stop_thread.is_alive())
+        self.assertEqual(
+            move_result,
+            ["OK STEPPER1 steps_done=1 direction=CW stopped=1"],
+        )
+        self.assertEqual(stop_result, ["OK STOP STEPPERS_RELEASED"])
+        self.assertEqual(
+            self.controller.get_position_steps(),
+            {"STEPPER1": 1, "STEPPER2": 0},
+        )
+        self.assertEqual(
+            self.fake_lgpio.writes[-8:],
+            [(pin, 0) for pin in (5, 6, 13, 16, 17, 18, 22, 23)],
+        )
+
     def test_invalid_motor_commands_are_rejected(self) -> None:
         for command, expected in (
             ("SERVO 180", "ERR SERVO_RANGE"),
@@ -113,6 +186,9 @@ class LANAuthenticationTests(unittest.TestCase):
 
         self.assertTrue(status["auth_required"])
         self.assertFalse(status["connected"])
+        self.assertFalse(status["position_is_absolute"])
+        self.assertEqual(status["stepper1_steps"], 0)
+        self.assertEqual(status["stepper2_steps"], 0)
 
     def test_gpio_connection_requires_valid_access_key(self) -> None:
         request = urllib.request.Request(

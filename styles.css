@@ -71,9 +71,19 @@ h2 { font-size: 1.25rem; }
 .target-inputs label, .calibration-inputs label { display: grid; gap: 7px; color: var(--muted); font-size: .9rem; }
 .target-inputs select, .calibration-inputs input, .calibration-inputs select { width: 100%; min-width: 0; border: 1px solid var(--border); border-radius: 8px; background: var(--panel-2); color: var(--text); padding: 10px 12px; }
 .target-result { min-height: 76px; margin-top: 12px; border: 1px solid var(--border); border-radius: 10px; background: #090e16; padding: 12px; color: #cbd5e1; white-space: pre-line; font: .9rem/1.6 ui-monospace, SFMono-Regular, Menlo, monospace; }
+.position-telemetry { margin: 14px 0 0; color: #ffcf70; line-height: 1.45; }
+.arm-preview { display: block; width: 100%; max-height: 420px; margin-top: 8px; border: 1px solid var(--border); border-radius: 10px; background: #090e16; }
+.axis { stroke: #3a4659; stroke-width: 1; stroke-dasharray: 4 5; }
+.axis-label { fill: var(--muted); font-size: 12px; }
+.arm-link { stroke: var(--accent); stroke-width: 8; stroke-linecap: round; }
+.arm-link-secondary { stroke: #78a7ff; }
+.arm-joint { fill: #182332; stroke: var(--accent); stroke-width: 4; }
+.arm-tool { fill: #ffcf70; stroke: #fff0c2; stroke-width: 2; }
+.target-marker { fill: none; stroke: var(--danger); stroke-width: 3; stroke-dasharray: 4 3; }
 .calibration-details { margin-top: 18px; border-top: 1px solid var(--border); padding-top: 14px; }
 .calibration-details summary { color: var(--accent); cursor: pointer; font-weight: 700; }
 .calibration-details .panel-note { margin: 12px 0; }
+.calibration-details .limit-note { margin-top: 18px; }
 .calibration-inputs { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
 
 .value-output { min-width: 68px; text-align: center; color: var(--accent); font-size: 1.35rem; font-weight: 800; }

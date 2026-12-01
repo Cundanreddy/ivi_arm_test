@@ -41,6 +41,7 @@ typedef struct
 {
     uint8_t pins[4];
     int phase;
+    int32_t position_steps;
 } Stepper;
 
 // Half-step sequence for 28BYJ-48
@@ -57,12 +58,18 @@ static const uint8_t HALF_STEP_SEQUENCE[8][4] = {
 static Stepper stepper1 = {
     {STEPPER1_IN1, STEPPER1_IN2,
      STEPPER1_IN3, STEPPER1_IN4},
+    0,
     0};
 
 static Stepper stepper2 = {
     {STEPPER2_IN1, STEPPER2_IN2,
      STEPPER2_IN3, STEPPER2_IN4},
+    0,
     0};
+
+static char command_buffer[100];
+static size_t command_index = 0;
+static bool command_line_too_long = false;
 
 // ---------------- SERVO CONFIGURATION ----------------------
 
@@ -87,6 +94,7 @@ static void stepper_init(Stepper *motor)
     }
 
     motor->phase = 0;
+    motor->position_steps = 0;
 }
 
 static void release_stepper(Stepper *motor)
@@ -111,22 +119,84 @@ static void stepper_apply_phase(Stepper *motor)
     }
 }
 
-static void rotate_stepper(
+static bool poll_stop_command(void)
+{
+    bool stop_received = false;
+
+    while (true)
+    {
+        int character = getchar_timeout_us(0);
+        if (character == PICO_ERROR_TIMEOUT)
+        {
+            break;
+        }
+
+        if (character == '\r' || character == '\n')
+        {
+            if (command_line_too_long)
+            {
+                printf("ERR LINE_TOO_LONG\n");
+            }
+            else if (command_index > 0)
+            {
+                command_buffer[command_index] = '\0';
+                if (strcmp(command_buffer, "STOP") == 0)
+                {
+                    stop_received = true;
+                }
+                else
+                {
+                    printf("ERR BUSY\n");
+                }
+            }
+            command_index = 0;
+            command_line_too_long = false;
+        }
+        else if (!command_line_too_long && isprint((unsigned char)character))
+        {
+            if (command_index < sizeof(command_buffer) - 1)
+            {
+                command_buffer[command_index++] = (char)character;
+            }
+            else
+            {
+                command_line_too_long = true;
+            }
+        }
+    }
+
+    return stop_received;
+}
+
+static bool rotate_stepper(
     Stepper *motor,
     int steps,
-    int direction)
+    int direction,
+    int *steps_done)
 {
+    *steps_done = 0;
     for (int i = 0; i < steps; i++)
     {
+        if (poll_stop_command())
+        {
+            release_stepper(&stepper1);
+            release_stepper(&stepper2);
+            printf("OK STOP STEPPERS_RELEASED\n");
+            return false;
+        }
+
         motor->phase =
             (motor->phase + direction + 8) % 8;
 
         stepper_apply_phase(motor);
+        motor->position_steps += direction;
+        *steps_done = i + 1;
 
         sleep_ms(STEPPER_DELAY_MS);
     }
 
     release_stepper(motor);
+    return true;
 }
 
 // ============================================================
@@ -240,7 +310,7 @@ static void process_command(char *command)
             return;
         }
 
-        printf("OK HELP SERVO <45..135>; STEPPER1|STEPPER2 <1..%d> <CW|CCW>; STATUS; STOP\n",
+        printf("OK HELP SERVO <45..135>; STEPPER1|STEPPER2 <1..%d> <CW|CCW>; STATUS; POSITION; STOP\n",
                MAX_STEPS);
         return;
     }
@@ -254,6 +324,20 @@ static void process_command(char *command)
         }
 
         printf("OK STATUS READY\n");
+        return;
+    }
+
+    if (strcmp(operation, "POSITION") == 0)
+    {
+        if (argument != NULL)
+        {
+            printf("ERR ARGUMENTS\n");
+            return;
+        }
+
+        printf("OK POSITION stepper1_steps=%ld stepper2_steps=%ld reference=relative\n",
+               (long)stepper1.position_steps,
+               (long)stepper2.position_steps);
         return;
     }
 
@@ -333,9 +417,19 @@ static void process_command(char *command)
         Stepper *motor = strcmp(operation, "STEPPER1") == 0
                              ? &stepper1
                              : &stepper2;
-        rotate_stepper(motor, (int)value, direction);
-        printf("OK %s steps=%ld direction=%s\n",
-               operation, value, direction_text);
+        int steps_done = 0;
+        bool completed =
+            rotate_stepper(motor, (int)value, direction, &steps_done);
+        if (completed)
+        {
+            printf("OK %s steps=%d direction=%s\n",
+                   operation, steps_done, direction_text);
+        }
+        else
+        {
+            printf("OK %s steps_done=%d direction=%s stopped=1\n",
+                   operation, steps_done, direction_text);
+        }
         return;
     }
 
@@ -358,9 +452,6 @@ int main(void)
 
     servo_init();
 
-    char command_buffer[100];
-    size_t index = 0;
-    bool line_too_long = false;
     bool announced_ready = false;
 
     while (true)
@@ -369,8 +460,8 @@ int main(void)
 
         if (!stdio_usb_connected())
         {
-            index = 0;
-            line_too_long = false;
+            command_index = 0;
+            command_line_too_long = false;
             announced_ready = false;
             tight_loop_contents();
             continue;
@@ -391,27 +482,27 @@ int main(void)
 
         if (character == '\r' || character == '\n')
         {
-            if (line_too_long)
+            if (command_line_too_long)
             {
                 printf("ERR LINE_TOO_LONG\n");
             }
-            else if (index > 0)
+            else if (command_index > 0)
             {
-                command_buffer[index] = '\0';
+                command_buffer[command_index] = '\0';
                 process_command(command_buffer);
             }
-            index = 0;
-            line_too_long = false;
+            command_index = 0;
+            command_line_too_long = false;
         }
-        else if (!line_too_long && isprint((unsigned char)character))
+        else if (!command_line_too_long && isprint((unsigned char)character))
         {
-            if (index < sizeof(command_buffer) - 1)
+            if (command_index < sizeof(command_buffer) - 1)
             {
-                command_buffer[index++] = (char)character;
+                command_buffer[command_index++] = (char)character;
             }
             else
             {
-                line_too_long = true;
+                command_line_too_long = true;
             }
         }
     }

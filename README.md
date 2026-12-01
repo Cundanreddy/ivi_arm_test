@@ -14,8 +14,9 @@ Pi; they do not need project files or a local server.
 
 ### 1. Copy the project onto the Pi
 
-Place the project files in `/home/pi/ivi_arm_test`. The Pi server requires at
-least:
+Clone the project Git repository to `/home/pi/ivi_arm_test` so the service can
+fetch updates from its configured remote and current branch. The Pi server
+requires at least:
 
 ```text
 app.js
@@ -25,11 +26,11 @@ pi_server.py
 ivi-arm.service
 ```
 
-For example, clone the project's Git repository on the Pi and set the folder
-name to `ivi_arm_test`. If transferring files from another computer, copy those
-files and keep their names and folder together. The included systemd service
-expects this exact project path; edit its `WorkingDirectory` and `ExecStart`
-paths if you install elsewhere.
+The included systemd service expects this exact project path; edit its
+`WorkingDirectory`, `ExecStartPre`, `ExecStart`, and `ReadWritePaths` entries if
+you install elsewhere. The service runs as `pi`, so that user must be able to
+read the repository and fetch from its configured remote. For private
+repositories, configure Git/SSH credentials for `pi` before enabling updates.
 
 ### 2. Wire the motors safely
 
@@ -54,7 +55,7 @@ On Raspberry Pi OS:
 
 ```bash
 sudo apt update
-sudo apt install -y python3-lgpio
+sudo apt install -y git python3-lgpio
 ```
 
 The server runs with `/usr/bin/python3`, which can import the OS-installed
@@ -70,6 +71,16 @@ sudo install -m 0644 /home/pi/ivi_arm_test/ivi-arm.service /etc/systemd/system/i
 sudo systemctl daemon-reload
 sudo systemctl enable --now ivi-arm.service
 ```
+
+Before each service start (including boot and restarts), it runs
+`git pull --ff-only` in the project checkout. This updates the current branch
+without creating a merge commit and keeps the browser files and server code in
+sync. If the network is unavailable, the remote cannot be accessed, or local
+changes prevent a fast-forward, the update failure is logged and the service
+continues with the version already installed. Check update messages with
+`sudo journalctl -u ivi-arm`. For this automatic update to work, `/home/pi/ivi_arm_test`
+must be a Git clone with a valid remote and the `pi` user must have network
+access and any required repository credentials.
 
 The service starts the web server automatically after boot, restarts it if it
 fails, and uses the same access key after every reboot. The key is stored in
@@ -110,8 +121,20 @@ sudo systemctl stop ivi-arm
 sudo systemctl start ivi-arm
 ```
 
-After editing project files, restart the service. To change the access key,
-replace `/etc/ivi-arm.env` with a new key and restart the service:
+To manually update the checkout, run `sudo -u pi git -C /home/pi/ivi_arm_test pull --ff-only`;
+the service also attempts this automatically before it starts. When installing
+this update on an existing Pi, copy the updated unit file into systemd and
+reload it once so the startup update hook and writable checkout permission take
+effect:
+
+```bash
+sudo install -m 0644 /home/pi/ivi_arm_test/ivi-arm.service /etc/systemd/system/ivi-arm.service
+sudo systemctl daemon-reload
+sudo systemctl restart ivi-arm.service
+```
+
+To change the access key, replace `/etc/ivi-arm.env` with a new key and restart
+the service:
 
 ```bash
 sudo sh -c 'umask 077; printf "IVI_ARM_TOKEN=%s\n" "$(openssl rand -hex 32)" > /etc/ivi-arm.env'
@@ -144,10 +167,17 @@ server. Use the systemd instructions for automatic startup and a persistent key.
 - GPIO outputs are initialized only after **Connect Pi GPIO**. Disconnecting or
   stopping the service releases the GPIO outputs.
 - Stepper commands are relative and open-loop; the software cannot know the
-  actual arm position after missed steps or manual movement. Test with small jog
-  counts and keep hands clear.
-- Cartesian X/Y inputs currently calculate a preview only; they do not move the
-  hardware.
+  actual arm position after missed steps or manual movement. The position
+  counter is a signed step estimate since startup, not an absolute position.
+  Test with small jog counts and keep hands clear.
+- STOP interrupts an in-progress stepper command and releases the stepper coils.
+  It is a software stop, not a safety-rated emergency stop; keep a physical
+  power disconnect accessible.
+- The interface can draw a manually entered estimated pose and preview
+  Cartesian X/Y joint angles. No home switches are installed, so homing,
+  safety-verified limits, and Cartesian hardware movement remain unavailable.
+  The configurable angle limits only filter previews and do not constrain
+  physical motor commands.
 
 ## Pico USB serial and browser interface
 

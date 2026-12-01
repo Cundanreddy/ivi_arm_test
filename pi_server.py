@@ -48,7 +48,10 @@ class GPIOController:
         self._chip: int | None = None
         self._claimed_pins: list[int] = []
         self._phases = {"STEPPER1": 0, "STEPPER2": 0}
+        self._position_steps = {"STEPPER1": 0, "STEPPER2": 0}
         self._gpio_lock = threading.RLock()
+        self._stop_lock = threading.Lock()
+        self._stop_generation = 0
 
     @property
     def connected(self) -> bool:
@@ -157,11 +160,26 @@ class GPIOController:
         if errors:
             raise RuntimeError("; ".join(errors))
 
+    def request_stop(self) -> None:
+        with self._stop_lock:
+            self._stop_generation += 1
+
+    def get_position_steps(self) -> dict[str, int]:
+        with self._gpio_lock:
+            return self._position_steps.copy()
+
     def move_stepper(self, motor: str, steps: int, direction: int) -> str:
+        with self._stop_lock:
+            stop_generation = self._stop_generation
+
         with self._gpio_lock:
             lgpio, chip = self._require_connected()
+            steps_done = 0
             try:
                 for _ in range(steps):
+                    with self._stop_lock:
+                        if self._stop_generation != stop_generation:
+                            break
                     self._phases[motor] = (
                         self._phases[motor] + direction + len(HALF_STEP_SEQUENCE)
                     ) % len(HALF_STEP_SEQUENCE)
@@ -172,9 +190,18 @@ class GPIOController:
                             f"Write BCM GPIO {pin}",
                         )
                     time.sleep(STEPPER_DELAY_SECONDS)
+                    self._position_steps[motor] += direction
+                    steps_done += 1
             finally:
                 self._release_stepper(motor)
-        return f"OK {motor} steps={steps} direction={'CW' if direction > 0 else 'CCW'}"
+        direction_text = "CW" if direction > 0 else "CCW"
+        with self._stop_lock:
+            stopped = self._stop_generation != stop_generation
+        if stopped:
+            return (
+                f"OK {motor} steps_done={steps_done} direction={direction_text} stopped=1"
+            )
+        return f"OK {motor} steps={steps_done} direction={direction_text}"
 
     def set_servo(self, angle: int) -> str:
         with self._gpio_lock:
@@ -198,7 +225,7 @@ class GPIOController:
                 raise ValueError("ERR ARGUMENTS")
             return (
                 "OK HELP SERVO <45..135>; "
-                f"STEPPER1|STEPPER2 <1..{MAX_STEPS}> <CW|CCW>; STATUS; STOP"
+                f"STEPPER1|STEPPER2 <1..{MAX_STEPS}> <CW|CCW>; STATUS; POSITION; STOP"
             )
 
         if operation == "STATUS":
@@ -209,9 +236,20 @@ class GPIOController:
         if operation == "STOP":
             if len(fields) != 1:
                 raise ValueError("ERR ARGUMENTS")
+            self.request_stop()
             with self._gpio_lock:
                 self._release_all_steppers()
             return "OK STOP STEPPERS_RELEASED"
+
+        if operation == "POSITION":
+            if len(fields) != 1:
+                raise ValueError("ERR ARGUMENTS")
+            positions = self.get_position_steps()
+            return (
+                "OK POSITION "
+                f"stepper1_steps={positions['STEPPER1']} "
+                f"stepper2_steps={positions['STEPPER2']} reference=relative"
+            )
 
         if operation == "SERVO":
             if len(fields) != 2:
@@ -286,12 +324,16 @@ class ArmRequestHandler(BaseHTTPRequestHandler):
     def do_GET(self) -> None:
         path = urlsplit(self.path).path
         if path == "/api/status":
+            positions = gpio.get_position_steps()
             self._send_json(
                 200,
                 {
                     "mode": "pi_gpio",
                     "connected": gpio.connected,
                     "auth_required": self.server.auth_token is not None,
+                    "position_is_absolute": False,
+                    "stepper1_steps": positions["STEPPER1"],
+                    "stepper2_steps": positions["STEPPER2"],
                 },
             )
             return

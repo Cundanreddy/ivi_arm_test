@@ -51,10 +51,10 @@
           </label>
         </div>
         <div class="model-details">
-          <span>Joint 1 range <strong>0°–180°</strong></span>
-          <span>Elbow theoretical range <strong>0°–360°</strong></span>
+          <span>Stepper 1 preview range <strong id="joint1RangeLabel">0°–180°</strong></span>
+          <span>Stepper 2 preview range <strong id="joint2RangeLabel">0°–360°</strong></span>
         </div>
-        <p id="geometryNote" class="geometry-note" aria-live="polite">Workspace mapping is not ready: measure both links and set the elbow safety limit before using Cartesian targets.</p>
+        <p id="geometryNote" class="geometry-note" aria-live="polite">Cartesian target calculations are preview-only and do not send movement commands.</p>
       </article>
 
       <article class="panel cartesian-panel">
@@ -91,10 +91,24 @@
         </div>
         <button id="previewTarget" class="wide">Calculate target preview</button>
         <div id="targetResult" class="target-result" aria-live="polite">Enter both link lengths and an X/Y target to calculate joint angles.</div>
+        <p id="positionTelemetry" class="position-telemetry">Joint position is unknown until manually referenced. Step counts are relative only.</p>
+        <svg id="armPreview" class="arm-preview" viewBox="0 0 500 360" role="img" aria-label="Arm pose preview">
+          <line class="axis" x1="30" y1="180" x2="470" y2="180"></line>
+          <line class="axis" x1="250" y1="25" x2="250" y2="340"></line>
+          <text class="axis-label" x="462" y="171">+X</text>
+          <text class="axis-label" x="258" y="35">+Y</text>
+          <circle class="target-marker" id="targetMarker" cx="250" cy="180" r="7" visibility="hidden"></circle>
+          <line class="arm-link" id="armLink1" x1="250" y1="180" x2="250" y2="180"></line>
+          <line class="arm-link arm-link-secondary" id="armLink2" x1="250" y1="180" x2="250" y2="180"></line>
+          <circle class="arm-joint" id="armBaseJoint" cx="250" cy="180" r="9"></circle>
+          <circle class="arm-joint" id="armElbowJoint" cx="250" cy="180" r="7"></circle>
+          <circle class="arm-tool" id="armTool" cx="250" cy="180" r="6"></circle>
+          <text class="axis-label" id="armPreviewLabel" x="250" y="350" text-anchor="middle">Enter lengths and current joint angles to preview the pose</text>
+        </svg>
 
         <details class="calibration-details">
           <summary>Optional stepper preview calibration</summary>
-          <p class="panel-note">These are estimates only. Measure each motor’s half-steps per output-shaft revolution and enter the current joint angles. The firmware does not track position or accept Cartesian targets.</p>
+          <p class="panel-note">These are estimates only. Measure each motor’s half-steps per output-shaft revolution and enter the current joint angles. No home switches are installed, so displayed poses are not homed or safety-verified.</p>
           <div class="calibration-inputs">
             <label>
               <span>Stepper 1 half-steps / revolution</span>
@@ -125,6 +139,25 @@
                 <option value="1">Normal</option>
                 <option value="-1">Reversed</option>
               </select>
+            </label>
+          </div>
+          <p class="panel-note limit-note">Preview joint limits only (not hardware safety limits). Enter measured ranges before using target previews.</p>
+          <div class="calibration-inputs">
+            <label>
+              <span>Stepper 1 minimum angle</span>
+              <input id="joint1Min" type="number" step="any" value="0">
+            </label>
+            <label>
+              <span>Stepper 1 maximum angle</span>
+              <input id="joint1Max" type="number" step="any" value="180">
+            </label>
+            <label>
+              <span>Stepper 2 minimum relative angle</span>
+              <input id="joint2Min" type="number" step="any" value="0">
+            </label>
+            <label>
+              <span>Stepper 2 maximum relative angle</span>
+              <input id="joint2Max" type="number" step="any" value="360">
             </label>
           </div>
         </details>
